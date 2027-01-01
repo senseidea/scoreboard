@@ -1,1 +1,842 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>体育の授業用 得点板・タイマー</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tone.js (終了時のブザー音生成用) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+    <!-- Google Fonts: Inter & Noto Sans JP -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800;900&family=Noto+Sans+JP:wght@500;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+            background-color: #111418;
+            color: #ffffff;
+            touch-action: manipulation; /* ダブルタップ拡大を防止 */
+            user-select: none; /* 連打時のテキスト選択を防止 */
+            -webkit-user-select: none;
+        }
+        /* 等幅数字でタイマーや得点がガタつかないようにする */
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+        /* タップ時の心地よい押し込みアニメーション */
+        .tap-active:active {
+            transform: scale(0.96);
+        }
+        /* 得点カードタップ時のハイライト */
+        .score-card {
+            transition: transform 0.1s ease, filter 0.15s ease;
+        }
+        .score-card:active {
+            filter: brightness(1.08);
+        }
+        /* タイマー終了時の点滅アニメーション */
+        @keyframes timeUpFlash {
+            0%, 100% { color: #ffffff; }
+            50% { color: #ef4444; }
+        }
+        .time-up-flash {
+            animation: timeUpFlash 0.6s ease-in-out infinite;
+        }
+        /* タイムアップ時の画面全体フラッシュ（黄 → 黒 → 黄 → 黒） */
+        @keyframes screenTimeUpFlash {
+            0%, 100% { background-color: rgba(250, 204, 21, 0.92); }
+            50% { background-color: rgba(0, 0, 0, 0.92); }
+        }
+        .screen-time-up-flash {
+            animation: screenTimeUpFlash 0.45s steps(1, end) infinite;
+        }
+        /* 数値入力のスピンボタンを非表示にしてスッキリ見せる */
+        input[type=number]::-webkit-inner-spin-button,
+        input[type=number]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        input[type=number] {
+            -moz-appearance: textfield;
+        }
+    </style>
+</head>
+<body class="min-h-screen lg:h-screen w-full flex flex-col p-2.5 sm:p-3 lg:p-4 overflow-x-hidden lg:overflow-hidden">
 
+    <!-- メインコンテナ: iPad横画面(lg以上)で「左:赤 / 中央:タイマー / 右:青」の3カラムに -->
+    <div class="w-full h-full max-w-[1600px] mx-auto flex-1 grid grid-cols-1 lg:grid-cols-[1fr_minmax(300px,360px)_1fr] xl:grid-cols-[1fr_420px_1fr] gap-3 sm:gap-4 min-h-0">
+
+        <!-- 1. 中央: タイマー＆全体操作エリア (スマホでは一番上、iPad横画面では真ん中) -->
+        <section class="order-1 lg:order-2 bg-[#181c22] border border-gray-800 rounded-2xl sm:rounded-3xl p-3 sm:p-4 lg:p-5 shadow-xl flex flex-col items-center justify-between gap-3 shrink-0 lg:shrink lg:h-full">
+            
+            <!-- 上部: タイマー表示 & スタート/リセット -->
+            <div class="w-full flex flex-col items-center justify-center gap-3 lg:flex-1">
+                <div class="text-xs font-bold tracking-widest text-gray-400 uppercase hidden lg:block">
+                    タイマー
+                </div>
+
+                <!-- カウントダウン表示 (「03」や「00」をタップすると上下ボタンが出現) -->
+                <div id="timer-display" class="flex items-center justify-center tabular-nums font-black tracking-wide text-white leading-none text-[4.8rem] sm:text-[6rem] lg:text-[5.2rem] xl:text-[6.8rem] transition-colors select-none">
+                    <!-- 分 -->
+                    <div class="relative flex flex-col items-center">
+                        <button id="min-up-btn" type="button" onclick="event.stopPropagation();" onpointerdown="startHoldAdjust('min', 1, event)" onpointerup="stopHoldAdjust()" onpointerleave="stopHoldAdjust()" onpointercancel="stopHoldAdjust()" oncontextmenu="event.preventDefault()" aria-label="分を1増やす" class="hidden tap-active absolute -top-9 sm:-top-11 w-14 sm:w-16 h-8 sm:h-9 items-center justify-center rounded-xl bg-gray-700 hover:bg-gray-600 text-white text-sm sm:text-base font-bold shadow-lg border border-gray-500 z-20 transition-colors">▲</button>
+                        <button type="button" id="timer-min" onclick="toggleTimeAdjuster('min', event)" aria-label="分をタップして調整" title="タップして分を調整" class="hover:text-emerald-300 active:scale-95 transition-all rounded-xl px-1 focus:outline-none">03</button>
+                        <button id="min-down-btn" type="button" onclick="event.stopPropagation();" onpointerdown="startHoldAdjust('min', -1, event)" onpointerup="stopHoldAdjust()" onpointerleave="stopHoldAdjust()" onpointercancel="stopHoldAdjust()" oncontextmenu="event.preventDefault()" aria-label="分を1減らす" class="hidden tap-active absolute -bottom-9 sm:-bottom-11 w-14 sm:w-16 h-8 sm:h-9 items-center justify-center rounded-xl bg-gray-700 hover:bg-gray-600 text-white text-sm sm:text-base font-bold shadow-lg border border-gray-500 z-20 transition-colors">▼</button>
+                    </div>
+                    <span class="pb-1 sm:pb-2">:</span>
+                    <!-- 秒 -->
+                    <div class="relative flex flex-col items-center">
+                        <button id="sec-up-btn" type="button" onclick="event.stopPropagation();" onpointerdown="startHoldAdjust('sec', 1, event)" onpointerup="stopHoldAdjust()" onpointerleave="stopHoldAdjust()" onpointercancel="stopHoldAdjust()" oncontextmenu="event.preventDefault()" aria-label="秒を1増やす" class="hidden tap-active absolute -top-9 sm:-top-11 w-14 sm:w-16 h-8 sm:h-9 items-center justify-center rounded-xl bg-gray-700 hover:bg-gray-600 text-white text-sm sm:text-base font-bold shadow-lg border border-gray-500 z-20 transition-colors">▲</button>
+                        <button type="button" id="timer-sec" onclick="toggleTimeAdjuster('sec', event)" aria-label="秒をタップして調整" title="タップして秒を調整" class="hover:text-emerald-300 active:scale-95 transition-all rounded-xl px-1 focus:outline-none">00</button>
+                        <button id="sec-down-btn" type="button" onclick="event.stopPropagation();" onpointerdown="startHoldAdjust('sec', -1, event)" onpointerup="stopHoldAdjust()" onpointerleave="stopHoldAdjust()" onpointercancel="stopHoldAdjust()" oncontextmenu="event.preventDefault()" aria-label="秒を1減らす" class="hidden tap-active absolute -bottom-9 sm:-bottom-11 w-14 sm:w-16 h-8 sm:h-9 items-center justify-center rounded-xl bg-gray-700 hover:bg-gray-600 text-white text-sm sm:text-base font-bold shadow-lg border border-gray-500 z-20 transition-colors">▼</button>
+                    </div>
+                </div>
+
+                <!-- スタート / リセット -->
+                <div class="grid grid-cols-2 gap-2 w-full max-w-[280px] lg:max-w-full">
+                    <button id="start-pause-btn" onclick="toggleTimer()" class="tap-active py-2.5 sm:py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white font-black text-base sm:text-lg shadow transition-colors">
+                        スタート
+                    </button>
+                    <button onclick="resetTimer()" class="tap-active py-2.5 sm:py-3 rounded-xl bg-slate-600 hover:bg-slate-500 text-white font-black text-base sm:text-lg shadow transition-colors">
+                        リセット
+                    </button>
+                </div>
+
+                <!-- プリセットボタン & サウンド切り替え -->
+                <div class="flex flex-wrap items-center justify-center gap-1.5 w-full">
+                    <button onclick="setPresetTime(1)" class="tap-active px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-[#232933] hover:bg-gray-600 text-gray-200 border border-gray-700 transition-colors">1分</button>
+                    <button onclick="setPresetTime(3)" class="tap-active px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-[#232933] hover:bg-gray-600 text-gray-200 border border-gray-700 transition-colors">3分</button>
+                    <button onclick="setPresetTime(5)" class="tap-active px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-[#232933] hover:bg-gray-600 text-gray-200 border border-gray-700 transition-colors">5分</button>
+                    <button onclick="setPresetTime(7)" class="tap-active px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-[#232933] hover:bg-gray-600 text-gray-200 border border-gray-700 transition-colors">7分</button>
+                    <button onclick="setPresetTime(10)" class="tap-active px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-[#232933] hover:bg-gray-600 text-gray-200 border border-gray-700 transition-colors">10分</button>
+                    <button id="sound-toggle-btn" onclick="toggleSound()" class="tap-active px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-[#232933] hover:bg-gray-600 text-gray-400 border border-gray-700 transition-colors flex items-center gap-1" title="終了時のブザー音切り替え">
+                        <span id="sound-icon">🔕</span> <span id="sound-label">音OFF</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 下部: アクションボタン（左右入れかえ / 0にもどす）を中央の下に集約 -->
+            <div class="w-full pt-3 border-t border-gray-800 grid grid-cols-2 lg:grid-cols-1 gap-2 shrink-0">
+                <button onclick="swapSides()" class="tap-active bg-[#222831] hover:bg-[#2c3440] border border-gray-700 text-white font-bold text-sm sm:text-base py-2.5 lg:py-3 rounded-xl shadow transition-all flex items-center justify-center gap-2">
+                    <span>⇄</span> 左右入れかえ
+                </button>
+                <button onclick="confirmResetScores()" class="tap-active bg-[#9b3c25] hover:bg-[#b5482e] text-white font-bold text-sm sm:text-base py-2.5 lg:py-3 rounded-xl shadow transition-all flex items-center justify-center gap-2">
+                    <span>↺</span> 0にもどす
+                </button>
+                <p class="hidden lg:block text-center text-xs text-gray-400 font-medium pt-1">
+                    ※数字をタップしても +1 になります
+                </p>
+            </div>
+        </section>
+
+        <!-- 2. 左の得点カード -->
+        <div id="left-card" class="order-2 lg:order-1 bg-[#b83025] rounded-2xl sm:rounded-3xl p-4 sm:p-5 lg:p-6 shadow-xl flex flex-col justify-between relative overflow-hidden min-h-[280px] lg:min-h-0">
+            <!-- 上部: チーム名フリー入力（最大5文字） & カラー選択ボタン -->
+            <div class="flex items-center justify-center gap-2.5 relative z-20">
+                <input id="left-team-input" type="text" maxlength="5" value="チーム1" oninput="updateTeamName('left', this.value)" onblur="handleTeamNameBlur('left', this)" aria-label="左チーム名" class="bg-black/20 hover:bg-black/30 border border-white/25 text-white font-black text-2xl sm:text-3xl text-center rounded-xl px-4 py-2 w-[9.5rem] sm:w-[11.5rem] focus:outline-none focus:ring-2 focus:ring-white/60 transition-colors select-text">
+                <div id="left-team-display" class="hidden">チーム1</div>
+                <!-- カラー選択トグル（丸いボタン1つ）& ポップオーバー -->
+                <div class="relative">
+                    <button id="left-color-toggle" type="button" onclick="toggleColorMenu('left', event)" aria-label="チームカラーを変更" title="チームカラーを変更" class="tap-active w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 border-white/80 shadow-md transition-transform"></button>
+                    <div id="left-color-picker" class="hidden absolute top-full right-0 mt-2 bg-[#181c22]/95 border border-gray-600 rounded-2xl p-2 shadow-2xl items-center gap-2 z-30 backdrop-blur-sm"></div>
+                </div>
+            </div>
+
+            <!-- 中央スコア表示（タップで+1 / 2桁までを想定した極大サイズ） -->
+            <button onclick="changeScore('left', 1)" class="score-card flex-1 w-full flex items-center justify-center my-1 rounded-2xl focus:outline-none min-h-0" aria-label="左チームの得点を+1">
+                <span id="left-score" class="tabular-nums font-black text-white leading-none tracking-tighter text-[9rem] sm:text-[11rem] lg:text-[min(46vh,18vw)] drop-shadow-md transition-colors">
+                    0
+                </span>
+            </button>
+
+            <!-- 下部ボタン (-1 / +1) -->
+            <div class="grid grid-cols-2 gap-3 shrink-0">
+                <button id="left-minus-btn" onclick="changeScore('left', -1)" class="tap-active bg-white/25 hover:bg-white/35 text-white font-black text-2xl sm:text-3xl py-3.5 sm:py-4 lg:py-5 rounded-xl sm:rounded-2xl shadow transition-all">
+                    －1
+                </button>
+                <button id="left-plus-btn" onclick="changeScore('left', 1)" class="tap-active bg-white/25 hover:bg-white/35 text-white font-black text-2xl sm:text-3xl py-3.5 sm:py-4 lg:py-5 rounded-xl sm:rounded-2xl shadow transition-all">
+                    ＋1
+                </button>
+            </div>
+        </div>
+
+        <!-- 3. 右の得点カード -->
+        <div id="right-card" class="order-3 lg:order-3 bg-[#1b5fa8] rounded-2xl sm:rounded-3xl p-4 sm:p-5 lg:p-6 shadow-xl flex flex-col justify-between relative overflow-hidden min-h-[280px] lg:min-h-0">
+            <!-- 上部: チーム名フリー入力（最大5文字） & カラー選択ボタン -->
+            <div class="flex items-center justify-center gap-2.5 relative z-20">
+                <input id="right-team-input" type="text" maxlength="5" value="チーム2" oninput="updateTeamName('right', this.value)" onblur="handleTeamNameBlur('right', this)" aria-label="右チーム名" class="bg-black/20 hover:bg-black/30 border border-white/25 text-white font-black text-2xl sm:text-3xl text-center rounded-xl px-4 py-2 w-[9.5rem] sm:w-[11.5rem] focus:outline-none focus:ring-2 focus:ring-white/60 transition-colors select-text">
+                <div id="right-team-display" class="hidden">チーム2</div>
+                <!-- カラー選択トグル（丸いボタン1つ）& ポップオーバー -->
+                <div class="relative">
+                    <button id="right-color-toggle" type="button" onclick="toggleColorMenu('right', event)" aria-label="チームカラーを変更" title="チームカラーを変更" class="tap-active w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 border-white/80 shadow-md transition-transform"></button>
+                    <div id="right-color-picker" class="hidden absolute top-full right-0 mt-2 bg-[#181c22]/95 border border-gray-600 rounded-2xl p-2 shadow-2xl items-center gap-2 z-30 backdrop-blur-sm"></div>
+                </div>
+            </div>
+
+            <!-- 中央スコア表示（タップで+1 / 2桁までを想定した極大サイズ） -->
+            <button onclick="changeScore('right', 1)" class="score-card flex-1 w-full flex items-center justify-center my-1 rounded-2xl focus:outline-none min-h-0" aria-label="右チームの得点を+1">
+                <span id="right-score" class="tabular-nums font-black text-white leading-none tracking-tighter text-[9rem] sm:text-[11rem] lg:text-[min(46vh,18vw)] drop-shadow-md transition-colors">
+                    0
+                </span>
+            </button>
+
+            <!-- 下部ボタン (-1 / +1) -->
+            <div class="grid grid-cols-2 gap-3 shrink-0">
+                <button id="right-minus-btn" onclick="changeScore('right', -1)" class="tap-active bg-white/25 hover:bg-white/35 text-white font-black text-2xl sm:text-3xl py-3.5 sm:py-4 lg:py-5 rounded-xl sm:rounded-2xl shadow transition-all">
+                    －1
+                </button>
+                <button id="right-plus-btn" onclick="changeScore('right', 1)" class="tap-active bg-white/25 hover:bg-white/35 text-white font-black text-2xl sm:text-3xl py-3.5 sm:py-4 lg:py-5 rounded-xl sm:rounded-2xl shadow transition-all">
+                    ＋1
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- カスタム確認モーダル (alert / confirm の代わり) -->
+    <div id="reset-modal" class="fixed inset-0 bg-black/70 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
+        <div class="bg-[#1e242c] border border-gray-700 rounded-2xl p-6 max-w-sm w-full shadow-2xl text-center">
+            <h2 class="text-xl font-bold text-white mb-2">得点をリセットしますか？</h2>
+            <p class="text-sm text-gray-300 mb-6">両チームの得点を「0」にもどします。</p>
+            <div class="grid grid-cols-2 gap-3">
+                <button onclick="closeResetModal()" class="tap-active py-2.5 rounded-xl bg-gray-700 hover:bg-gray-600 text-white font-bold transition-colors">
+                    キャンセル
+                </button>
+                <button onclick="resetScores()" class="tap-active py-2.5 rounded-xl bg-[#b83025] hover:bg-[#d13b2e] text-white font-bold transition-colors">
+                    0にもどす
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- トースト通知 -->
+    <div id="toast" class="fixed top-5 left-1/2 -translate-x-1/2 bg-gray-900/95 border border-gray-700 text-white px-5 py-2.5 rounded-full text-sm font-bold shadow-xl opacity-0 pointer-events-none transition-opacity duration-300 z-50">
+        メッセージ
+    </div>
+
+    <!-- タイムアップ時の画面全体フラッシュオーバーレイ（タップで停止） -->
+    <div id="timeup-overlay" onclick="stopTimeUpFlash()" class="fixed inset-0 z-40 hidden items-center justify-center cursor-pointer screen-time-up-flash" aria-label="タイムアップ！タップして点滅を止める">
+        <div class="bg-black/80 text-yellow-300 border-4 border-yellow-300 rounded-3xl px-8 py-6 sm:px-12 sm:py-8 text-center shadow-2xl">
+            <div class="text-5xl sm:text-7xl font-black tracking-wider">タイムアップ！</div>
+            <div class="text-base sm:text-xl font-bold text-white mt-3">画面をタップして閉じる</div>
+        </div>
+    </div>
+
+    <script>
+        // チームカラー定義（背景黒・文字白と被らないよう白=ライトグレー、黒=ダークグレーに調整）
+        const TEAM_COLORS = {
+            red: {
+                label: '赤',
+                cardClass: 'bg-[#b83025]',
+                swatchClass: 'bg-[#b83025]',
+                textClass: 'text-white',
+                selectClass: 'bg-black/20 hover:bg-black/30 border-white/25 text-white',
+                btnClass: 'bg-white/25 hover:bg-white/35 text-white',
+                dropShadow: 'drop-shadow-md'
+            },
+            blue: {
+                label: '青',
+                cardClass: 'bg-[#1b5fa8]',
+                swatchClass: 'bg-[#1b5fa8]',
+                textClass: 'text-white',
+                selectClass: 'bg-black/20 hover:bg-black/30 border-white/25 text-white',
+                btnClass: 'bg-white/25 hover:bg-white/35 text-white',
+                dropShadow: 'drop-shadow-md'
+            },
+            yellow: {
+                label: '黄',
+                cardClass: 'bg-[#eab308]',
+                swatchClass: 'bg-[#eab308]',
+                textClass: 'text-gray-900',
+                selectClass: 'bg-black/10 hover:bg-black/20 border-gray-900/20 text-gray-900',
+                btnClass: 'bg-black/15 hover:bg-black/25 text-gray-900',
+                dropShadow: ''
+            },
+            green: {
+                label: '緑',
+                cardClass: 'bg-[#15803d]',
+                swatchClass: 'bg-[#15803d]',
+                textClass: 'text-white',
+                selectClass: 'bg-black/20 hover:bg-black/30 border-white/25 text-white',
+                btnClass: 'bg-white/25 hover:bg-white/35 text-white',
+                dropShadow: 'drop-shadow-md'
+            },
+            white: {
+                label: '白',
+                cardClass: 'bg-[#e5e7eb] border-2 border-gray-300',
+                swatchClass: 'bg-[#e5e7eb]',
+                textClass: 'text-gray-900',
+                selectClass: 'bg-black/10 hover:bg-black/15 border-gray-400 text-gray-900',
+                btnClass: 'bg-black/10 hover:bg-black/20 text-gray-900',
+                dropShadow: ''
+            },
+            black: {
+                label: '黒',
+                cardClass: 'bg-[#374151] border-2 border-gray-500',
+                swatchClass: 'bg-[#374151]',
+                textClass: 'text-white',
+                selectClass: 'bg-black/30 hover:bg-black/40 border-gray-400 text-white',
+                btnClass: 'bg-white/20 hover:bg-white/30 text-white',
+                dropShadow: 'drop-shadow-md'
+            }
+        };
+
+        // ===== 状態管理 =====
+        const state = {
+            left: {
+                name: 'チーム1',
+                score: 0,
+                colorKey: 'red' // 赤
+            },
+            right: {
+                name: 'チーム2',
+                score: 0,
+                colorKey: 'blue' // 青
+            },
+            timer: {
+                initialSeconds: 180, // 初期3分
+                remainingSeconds: 180,
+                isRunning: false,
+                intervalId: null
+            },
+            soundEnabled: false
+        };
+
+        // DOM要素のキャッシュ
+        const timerDisplay = document.getElementById('timer-display');
+        const timerMinEl = document.getElementById('timer-min');
+        const timerSecEl = document.getElementById('timer-sec');
+        const minUpBtn = document.getElementById('min-up-btn');
+        const minDownBtn = document.getElementById('min-down-btn');
+        const secUpBtn = document.getElementById('sec-up-btn');
+        const secDownBtn = document.getElementById('sec-down-btn');
+        const startPauseBtn = document.getElementById('start-pause-btn');
+        const soundIcon = document.getElementById('sound-icon');
+        const soundLabel = document.getElementById('sound-label');
+        const soundToggleBtn = document.getElementById('sound-toggle-btn');
+
+        const leftCard = document.getElementById('left-card');
+        const rightCard = document.getElementById('right-card');
+        const leftTeamDisplay = document.getElementById('left-team-display');
+        const rightTeamDisplay = document.getElementById('right-team-display');
+        const leftTeamInput = document.getElementById('left-team-input');
+        const rightTeamInput = document.getElementById('right-team-input');
+        const leftScoreEl = document.getElementById('left-score');
+        const rightScoreEl = document.getElementById('right-score');
+        const leftMinusBtn = document.getElementById('left-minus-btn');
+        const leftPlusBtn = document.getElementById('left-plus-btn');
+        const rightMinusBtn = document.getElementById('right-minus-btn');
+        const rightPlusBtn = document.getElementById('right-plus-btn');
+        const leftColorToggle = document.getElementById('left-color-toggle');
+        const rightColorToggle = document.getElementById('right-color-toggle');
+        const leftColorPicker = document.getElementById('left-color-picker');
+        const rightColorPicker = document.getElementById('right-color-picker');
+        const resetModal = document.getElementById('reset-modal');
+        const toastEl = document.getElementById('toast');
+        const timeupOverlay = document.getElementById('timeup-overlay');
+        let toastTimeout = null;
+        let audioCtx = null;
+        let whistleAudio = null;
+
+        // ===== サウンド（iPad最強対応: WAVデータ生成 + <audio>再生 & Web Audio APIフォールバック）=====
+        function createWhistleWavUrl() {
+            const sampleRate = 22050;
+            const duration = 0.85; // 全体0.85秒（「ピ・ピーッ！」）
+            const numSamples = Math.floor(sampleRate * duration);
+            const buffer = new ArrayBuffer(44 + numSamples * 2);
+            const view = new DataView(buffer);
+
+            const writeString = (offset, str) => {
+                for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+            };
+            writeString(0, 'RIFF');
+            view.setUint32(4, 36 + numSamples * 2, true);
+            writeString(8, 'WAVE');
+            writeString(12, 'fmt ');
+            view.setUint32(16, 16, true);
+            view.setUint16(20, 1, true); // PCM
+            view.setUint16(22, 1, true); // Mono
+            view.setUint32(24, sampleRate, true);
+            view.setUint32(28, sampleRate * 2, true);
+            view.setUint16(32, 2, true);
+            view.setUint16(34, 16, true);
+            writeString(36, 'data');
+            view.setUint32(40, numSamples * 2, true);
+
+            // 高音ホイッスル波形（ピ: 0.0-0.14s / ピーッ: 0.22-0.80s）
+            for (let i = 0; i < numSamples; i++) {
+                const t = i / sampleRate;
+                let amp = 0;
+                let freq = 2794;
+                if (t >= 0 && t < 0.14) {
+                    freq = 2794;
+                    const env = Math.min(1, t / 0.015) * Math.min(1, (0.14 - t) / 0.02);
+                    amp = env * 0.85;
+                } else if (t >= 0.22 && t < 0.80) {
+                    freq = 2794;
+                    const localT = t - 0.22;
+                    const env = Math.min(1, localT / 0.02) * Math.min(1, (0.80 - t) / 0.06);
+                    // ほんのり揺れを加えてホイッスルらしくする
+                    const vibrato = 1 + 0.012 * Math.sin(2 * Math.PI * 35 * localT);
+                    amp = env * 0.85 * vibrato;
+                }
+                const sample = Math.max(-1, Math.min(1, amp * Math.sin(2 * Math.PI * freq * t)));
+                view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+            }
+            const blob = new Blob([buffer], { type: 'audio/wav' });
+            return URL.createObjectURL(blob);
+        }
+
+        function getWhistleAudio() {
+            if (!whistleAudio) {
+                whistleAudio = new Audio(createWhistleWavUrl());
+                whistleAudio.preload = 'auto';
+                whistleAudio.playsInline = true;
+            }
+            return whistleAudio;
+        }
+
+        function getAudioContext() {
+            if (!audioCtx) {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx) {
+                    audioCtx = new AudioCtx();
+                }
+            }
+            return audioCtx;
+        }
+
+        // iPad / iPhone (iOS) 向けにユーザー操作時にオーディオを準備・アンロックする
+        function unlockAudioForIOS() {
+            try {
+                const audio = getWhistleAudio();
+                audio.load();
+                const ctx = getAudioContext();
+                if (ctx && ctx.state === 'suspended') {
+                    ctx.resume().catch(() => {});
+                }
+            } catch (e) {
+                console.warn('iOS audio unlock skipped:', e);
+            }
+        }
+
+        function playBuzzer() {
+            if (!state.soundEnabled) return;
+            try {
+                const audio = getWhistleAudio();
+                audio.currentTime = 0;
+                const playPromise = audio.play();
+                if (playPromise !== undefined) {
+                    playPromise.catch(() => {
+                        // <audio>再生がブロックされた場合はWeb Audio APIでフォールバック
+                        playBuzzerWebAudio();
+                    });
+                }
+            } catch (e) {
+                playBuzzerWebAudio();
+            }
+        }
+
+        function playBuzzerWebAudio() {
+            try {
+                const ctx = getAudioContext();
+                if (!ctx) return;
+                if (ctx.state === 'suspended') {
+                    ctx.resume().catch(() => {});
+                }
+                const now = ctx.currentTime;
+                const notes = [
+                    { freq: 2794, start: 0.0, duration: 0.14 },
+                    { freq: 2794, start: 0.22, duration: 0.55 }
+                ];
+                notes.forEach(({ freq, start, duration }) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, now + start);
+                    gain.gain.setValueAtTime(0.001, now + start);
+                    gain.gain.linearRampToValueAtTime(0.8, now + start + 0.02);
+                    gain.gain.setValueAtTime(0.8, now + start + duration - 0.05);
+                    gain.gain.linearRampToValueAtTime(0.001, now + start + duration);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + start);
+                    osc.stop(now + start + duration + 0.02);
+                });
+            } catch (e) {
+                console.warn('Web Audio play failed:', e);
+            }
+        }
+
+        function testBuzzer() {
+            unlockAudioForIOS();
+            if (!state.soundEnabled) {
+                showToast('音がOFFになっています');
+                return;
+            }
+            playBuzzer();
+            showToast('ホイッスル音をテスト再生中');
+        }
+
+        function toggleSound() {
+            state.soundEnabled = !state.soundEnabled;
+            if (state.soundEnabled) {
+                unlockAudioForIOS();
+                soundIcon.textContent = '🔔';
+                soundLabel.textContent = '音ON';
+                soundToggleBtn.classList.remove('text-gray-400');
+                soundToggleBtn.classList.add('text-emerald-400');
+                showToast('終了ブザーをONにしました');
+            } else {
+                soundIcon.textContent = '🔕';
+                soundLabel.textContent = '音OFF';
+                soundToggleBtn.classList.remove('text-emerald-400');
+                soundToggleBtn.classList.add('text-gray-400');
+                showToast('終了ブザーをOFFにしました');
+            }
+        }
+
+        // ===== タイマー描画 =====
+        function startTimeUpFlash() {
+            if (!timeupOverlay) return;
+            timeupOverlay.classList.remove('hidden');
+            timeupOverlay.classList.add('flex');
+        }
+
+        function stopTimeUpFlash() {
+            if (!timeupOverlay) return;
+            timeupOverlay.classList.add('hidden');
+            timeupOverlay.classList.remove('flex');
+        }
+
+        function renderTimer() {
+            const mins = Math.floor(state.timer.remainingSeconds / 60);
+            const secs = state.timer.remainingSeconds % 60;
+            if (timerMinEl && timerSecEl) {
+                timerMinEl.textContent = String(mins).padStart(2, '0');
+                timerSecEl.textContent = String(secs).padStart(2, '0');
+            }
+
+            // 残り10秒以下（10〜1秒）のとき、または0秒で停止中のときにタイマーを赤く点滅
+            if ((state.timer.remainingSeconds <= 10 && state.timer.remainingSeconds > 0 && state.timer.isRunning) ||
+                (state.timer.remainingSeconds === 0 && !state.timer.isRunning)) {
+                timerDisplay.classList.add('time-up-flash');
+            } else {
+                timerDisplay.classList.remove('time-up-flash');
+            }
+        }
+
+        function hideTimeAdjusters() {
+            [minUpBtn, minDownBtn, secUpBtn, secDownBtn].forEach((btn) => {
+                if (!btn) return;
+                btn.classList.add('hidden');
+                btn.classList.remove('flex');
+            });
+        }
+
+        function toggleTimeAdjuster(unit, event) {
+            if (event) event.stopPropagation();
+            if (state.timer.isRunning) return; // 計測中は誤操作防止で開かない
+
+            const upBtn = unit === 'min' ? minUpBtn : secUpBtn;
+            const downBtn = unit === 'min' ? minDownBtn : secDownBtn;
+            if (!upBtn || !downBtn) return;
+
+            const isHidden = upBtn.classList.contains('hidden');
+            hideTimeAdjusters();
+            if (isHidden) {
+                upBtn.classList.remove('hidden');
+                upBtn.classList.add('flex');
+                downBtn.classList.remove('hidden');
+                downBtn.classList.add('flex');
+            }
+        }
+
+        function updateTimerButtonUI() {
+            if (state.timer.isRunning) {
+                startPauseBtn.textContent = 'ストップ';
+                startPauseBtn.classList.remove('bg-emerald-500', 'hover:bg-emerald-400');
+                startPauseBtn.classList.add('bg-amber-500', 'hover:bg-amber-400');
+            } else {
+                startPauseBtn.textContent = 'スタート';
+                startPauseBtn.classList.remove('bg-amber-500', 'hover:bg-amber-400');
+                startPauseBtn.classList.add('bg-emerald-500', 'hover:bg-emerald-400');
+            }
+        }
+
+        function toggleTimer() {
+            if (state.timer.isRunning) {
+                pauseTimer();
+            } else {
+                startTimer();
+            }
+        }
+
+        function startTimer() {
+            // ユーザー操作時にiPad/iPhoneのAudioContextを確実にアンロック
+            unlockAudioForIOS();
+            hideTimeAdjusters();
+
+            if (state.timer.remainingSeconds <= 0) {
+                state.timer.remainingSeconds = state.timer.initialSeconds;
+            }
+            if (state.timer.remainingSeconds <= 0) return;
+
+            state.timer.isRunning = true;
+            timerDisplay.classList.remove('time-up-flash');
+            stopTimeUpFlash();
+            updateTimerButtonUI();
+
+            state.timer.intervalId = setInterval(() => {
+                state.timer.remainingSeconds -= 1;
+                renderTimer();
+
+                if (state.timer.remainingSeconds <= 0) {
+                    pauseTimer();
+                    playBuzzer();
+                    startTimeUpFlash();
+                    showToast('タイムアップ！');
+                }
+            }, 1000);
+        }
+
+        function pauseTimer() {
+            state.timer.isRunning = false;
+            if (state.timer.intervalId) {
+                clearInterval(state.timer.intervalId);
+                state.timer.intervalId = null;
+            }
+            updateTimerButtonUI();
+        }
+
+        function resetTimer() {
+            pauseTimer();
+            stopTimeUpFlash();
+            state.timer.remainingSeconds = state.timer.initialSeconds;
+            renderTimer();
+            showToast('タイマーをリセットしました');
+        }
+
+        function setPresetTime(minutes) {
+            pauseTimer();
+            stopTimeUpFlash();
+            hideTimeAdjusters();
+            state.timer.initialSeconds = minutes * 60;
+            state.timer.remainingSeconds = state.timer.initialSeconds;
+            renderTimer();
+        }
+
+        function adjustTime(unit, delta) {
+            pauseTimer();
+            stopTimeUpFlash();
+            let mins = Math.floor(state.timer.remainingSeconds / 60);
+            let secs = state.timer.remainingSeconds % 60;
+
+            if (unit === 'min') {
+                mins = Math.max(0, Math.min(99, mins + delta));
+            } else if (unit === 'sec') {
+                // 分と連動させず、秒だけ 0〜59 の範囲でループさせる
+                secs = (secs + delta + 60) % 60;
+            }
+
+            state.timer.initialSeconds = mins * 60 + secs;
+            state.timer.remainingSeconds = state.timer.initialSeconds;
+            renderTimer();
+        }
+
+        // 上下ボタンの長押し連続調整
+        let holdAdjustTimeout = null;
+        let holdAdjustInterval = null;
+
+        function startHoldAdjust(unit, delta, event) {
+            if (event) event.stopPropagation();
+            stopHoldAdjust();
+            // タップ直後に1回調整
+            adjustTime(unit, delta);
+            // 0.4秒以上押し続けたら高速（0.08秒間隔）で連続調整
+            holdAdjustTimeout = setTimeout(() => {
+                holdAdjustInterval = setInterval(() => {
+                    adjustTime(unit, delta);
+                }, 80);
+            }, 400);
+        }
+
+        function stopHoldAdjust() {
+            if (holdAdjustTimeout) {
+                clearTimeout(holdAdjustTimeout);
+                holdAdjustTimeout = null;
+            }
+            if (holdAdjustInterval) {
+                clearInterval(holdAdjustInterval);
+                holdAdjustInterval = null;
+            }
+        }
+
+        // ===== 得点板・チーム管理機能 =====
+        function closeColorMenus() {
+            leftColorPicker.classList.add('hidden');
+            leftColorPicker.classList.remove('flex');
+            rightColorPicker.classList.add('hidden');
+            rightColorPicker.classList.remove('flex');
+        }
+
+        function toggleColorMenu(side, event) {
+            if (event) event.stopPropagation();
+            const target = side === 'left' ? leftColorPicker : rightColorPicker;
+            const isHidden = target.classList.contains('hidden');
+            closeColorMenus();
+            if (isHidden) {
+                target.classList.remove('hidden');
+                target.classList.add('flex');
+            }
+        }
+
+        // 画面のどこか別の場所をタップしたらカラーメニューと時間調整ボタンを閉じる
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#left-color-picker') && !e.target.closest('#left-color-toggle') &&
+                !e.target.closest('#right-color-picker') && !e.target.closest('#right-color-toggle')) {
+                closeColorMenus();
+            }
+            if (!e.target.closest('#timer-display')) {
+                hideTimeAdjusters();
+            }
+        });
+
+        function renderColorPicker(side, container, toggleBtn) {
+            const currentKey = state[side].colorKey;
+            const currentTheme = TEAM_COLORS[currentKey] || TEAM_COLORS.red;
+            if (toggleBtn) {
+                const borderClass = (currentKey === 'white' || currentKey === 'yellow') ? 'border-gray-800/60' : 'border-white/90';
+                toggleBtn.className = `tap-active w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 ${borderClass} shadow-md transition-transform ${currentTheme.swatchClass}`;
+            }
+            container.innerHTML = Object.entries(TEAM_COLORS).map(([key, theme]) => {
+                const isSelected = key === currentKey;
+                const ringClass = isSelected
+                    ? 'ring-2 ring-offset-2 ring-offset-[#181c22] ring-white scale-110 shadow-md'
+                    : 'opacity-85 hover:opacity-100 border border-black/30';
+                return `<button type="button" onclick="updateTeamColor('${side}', '${key}')" aria-label="${theme.label}に変更" title="${theme.label}" class="tap-active w-7 h-7 sm:w-8 sm:h-8 rounded-full shrink-0 transition-all ${theme.swatchClass} ${ringClass}"></button>`;
+            }).join('');
+        }
+
+        function updateTeamColor(side, colorKey) {
+            if (!TEAM_COLORS[colorKey]) return;
+            state[side].colorKey = colorKey;
+            closeColorMenus();
+            renderScoresAndTeams();
+        }
+
+        function renderScoresAndTeams() {
+            const leftTheme = TEAM_COLORS[state.left.colorKey] || TEAM_COLORS.red;
+            const rightTheme = TEAM_COLORS[state.right.colorKey] || TEAM_COLORS.blue;
+
+            // 名前反映
+            leftTeamDisplay.textContent = state.left.name;
+            rightTeamDisplay.textContent = state.right.name;
+            if (leftTeamInput.value !== state.left.name) leftTeamInput.value = state.left.name;
+            if (rightTeamInput.value !== state.right.name) rightTeamInput.value = state.right.name;
+
+            // スコア反映
+            leftScoreEl.textContent = state.left.score;
+            rightScoreEl.textContent = state.right.score;
+
+            // スコア文字色（背景色に合わせて自動調整）
+            leftScoreEl.className = `tabular-nums font-black ${leftTheme.textClass} leading-none tracking-tighter text-[9rem] sm:text-[11rem] lg:text-[min(46vh,18vw)] ${leftTheme.dropShadow} transition-colors`;
+            rightScoreEl.className = `tabular-nums font-black ${rightTheme.textClass} leading-none tracking-tighter text-[9rem] sm:text-[11rem] lg:text-[min(46vh,18vw)] ${rightTheme.dropShadow} transition-colors`;
+
+            // チーム名入力枠の配色
+            leftTeamInput.className = `${leftTheme.selectClass} border font-black text-2xl sm:text-3xl text-center rounded-xl px-4 py-2 w-[9.5rem] sm:w-[11.5rem] focus:outline-none focus:ring-2 focus:ring-white/60 transition-colors select-text`;
+            rightTeamInput.className = `${rightTheme.selectClass} border font-black text-2xl sm:text-3xl text-center rounded-xl px-4 py-2 w-[9.5rem] sm:w-[11.5rem] focus:outline-none focus:ring-2 focus:ring-white/60 transition-colors select-text`;
+
+            // ボタンの配色
+            leftMinusBtn.className = `tap-active ${leftTheme.btnClass} font-black text-2xl sm:text-3xl py-3.5 sm:py-4 lg:py-5 rounded-xl sm:rounded-2xl shadow transition-all`;
+            leftPlusBtn.className = `tap-active ${leftTheme.btnClass} font-black text-2xl sm:text-3xl py-3.5 sm:py-4 lg:py-5 rounded-xl sm:rounded-2xl shadow transition-all`;
+            rightMinusBtn.className = `tap-active ${rightTheme.btnClass} font-black text-2xl sm:text-3xl py-3.5 sm:py-4 lg:py-5 rounded-xl sm:rounded-2xl shadow transition-all`;
+            rightPlusBtn.className = `tap-active ${rightTheme.btnClass} font-black text-2xl sm:text-3xl py-3.5 sm:py-4 lg:py-5 rounded-xl sm:rounded-2xl shadow transition-all`;
+
+            // 背景色とレスポンシブ配置(order)・最小高さを維持して反映
+            leftCard.className = `order-2 lg:order-1 ${leftTheme.cardClass} rounded-2xl sm:rounded-3xl p-4 sm:p-5 lg:p-6 shadow-xl flex flex-col justify-between relative overflow-hidden min-h-[280px] lg:min-h-0 transition-colors`;
+            rightCard.className = `order-3 lg:order-3 ${rightTheme.cardClass} rounded-2xl sm:rounded-3xl p-4 sm:p-5 lg:p-6 shadow-xl flex flex-col justify-between relative overflow-hidden min-h-[280px] lg:min-h-0 transition-colors`;
+
+            // カラーピッカー再描画
+            renderColorPicker('left', leftColorPicker, leftColorToggle);
+            renderColorPicker('right', rightColorPicker, rightColorToggle);
+        }
+
+        function updateTeamName(side, newName) {
+            state[side].name = newName.slice(0, 5);
+            if (side === 'left') {
+                leftTeamDisplay.textContent = state.left.name;
+            } else {
+                rightTeamDisplay.textContent = state.right.name;
+            }
+        }
+
+        function handleTeamNameBlur(side, inputEl) {
+            const trimmed = inputEl.value.trim();
+            if (!trimmed) {
+                const fallback = side === 'left' ? 'チーム1' : 'チーム2';
+                state[side].name = fallback;
+                inputEl.value = fallback;
+                renderScoresAndTeams();
+            } else {
+                state[side].name = trimmed.slice(0, 5);
+                inputEl.value = state[side].name;
+            }
+        }
+
+        function changeScore(side, delta) {
+            const next = state[side].score + delta;
+            if (next < 0) return; // マイナスにはしない
+            state[side].score = next;
+            renderScoresAndTeams();
+        }
+
+        function swapSides() {
+            const temp = { ...state.left };
+            state.left = { ...state.right };
+            state.right = temp;
+            renderScoresAndTeams();
+            showToast('左右を入れかえました');
+        }
+
+        function confirmResetScores() {
+            if (state.left.score === 0 && state.right.score === 0) {
+                showToast('すでに 0 - 0 です');
+                return;
+            }
+            resetModal.classList.remove('hidden');
+            resetModal.classList.add('flex');
+        }
+
+        function closeResetModal() {
+            resetModal.classList.add('hidden');
+            resetModal.classList.remove('flex');
+        }
+
+        function resetScores() {
+            state.left.score = 0;
+            state.right.score = 0;
+            renderScoresAndTeams();
+            closeResetModal();
+            showToast('得点を 0 にもどしました');
+        }
+
+        // ===== トースト通知 =====
+        function showToast(message) {
+            toastEl.textContent = message;
+            toastEl.classList.remove('opacity-0');
+            toastEl.classList.add('opacity-100');
+            if (toastTimeout) clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toastEl.classList.remove('opacity-100');
+                toastEl.classList.add('opacity-0');
+            }, 1800);
+        }
+
+        // 初期描画
+        renderTimer();
+        renderScoresAndTeams();
+    </script>
+</body>
+</html>
